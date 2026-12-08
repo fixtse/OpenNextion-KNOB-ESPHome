@@ -218,7 +218,9 @@ binary_sensor:
                     if (onx_media::has_playback(pressed_detail->state)) onx_controls::press(pressed_entity);
                     else {
                       const auto action = onx_entity_config::action_for_ui(id(normal_device_detail_index));
-                      if(action=="open_playlists") {
+                      if (action.empty() && onx_controls::resume_idle_media(pressed_entity)) {
+                        // resumed an idle player that still has a track loaded
+                      } else if(action=="open_playlists") {
                         const auto *list=onx_entity_config::playlists_for_ui(id(normal_device_detail_index),pressed_entity);
                         if(list!=nullptr) {
                           onx_playlist::browser.toggle(pressed_entity);

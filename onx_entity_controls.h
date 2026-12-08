@@ -140,6 +140,18 @@ inline void rotate(const std::string &id, int direction) {
     request_control(id, service, {{key, key, std::to_string(value)}, {other, other, effective(*d, other), onx_control::equal(effective(*d, other), actual(*d, other))}});
   } else request(*d, service, key, key == "state" ? "value" : key, std::to_string(value));
 }
+// Music Assistant / Echo players report "idle" (not "paused") after a pause, with the last
+// track still in media_title. Resume those instead of treating the press as a no-op.
+inline bool resume_idle_media(const std::string &id) {
+  if (!has_prefix(id, "media_player.")) return false;
+  const auto *d = entity_detail(id);
+  if (!d || !d->available) return false;
+  if (effective(*d, "state") != "idle" || d->media_title.empty() || !(d->features & 16384U)) return false;
+  select_control_entity(id);
+  onx_action_feedback::PressScope press_feedback;
+  request(*d, "media_player.media_play", "state", "", "playing");
+  return true;
+}
 inline void press(const std::string &id) {
   select_control_entity(id);
   const auto *d = entity_detail(id);

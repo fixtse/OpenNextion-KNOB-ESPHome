@@ -66,7 +66,9 @@ bool is_voice_timer(const Detail *d){return d != nullptr && d->google_timer && !
 void select_control_entity(const std::string &){}
 }
 namespace onx_controls {
-unsigned presses=0,rotations=0,cycles=0;
+unsigned presses=0,rotations=0,cycles=0,resumes=0;
+bool resumable=false;
+bool resume_idle_media(const std::string &){if(!resumable)return false;++resumes;return true;}
 void rotate(const std::string &,int){++rotations;}
 void cycle(const std::string &,int){++cycles;}
 bool handles(const std::string &s){return s.rfind("media_player.",0)==0||s.rfind("climate.",0)==0;}
@@ -175,6 +177,14 @@ int main(){
  key_btn.state=false;release();assert(!emit_normal_playlist_action.calls&&!onx_controls::presses);
 
 
+ // An idle player that still has a track (Music Assistant/Echo after a pause) resumes on a short press;
+ // a configured playlist action or a player with nothing loaded keeps the existing behavior.
+ reset();onx_controls::resumable=true;onx_controls::resumes=0;custom_logic_entity_sub::detail.state="idle";
+ configured_entity="media_player.room";playlist_enabled=true;key_press_started_ms=clock_ms-100;release();
+ assert(onx_controls::resumes==1&&!onx_playlist::browser.open&&!onx_controls::presses);
+ onx_controls::resumable=false;onx_controls::resumes=0;reset();custom_logic_entity_sub::detail.state="idle";
+ configured_entity="media_player.room";playlist_enabled=true;key_press_started_ms=clock_ms-100;release();
+ assert(onx_controls::resumes==0&&!onx_controls::presses);
  // A voice satellite timer: a ~1 s hold cancels its next timer; a short press does not.
  reset();normal_device_detail_kind=NORMAL_DEVICE_DETAIL_KIND_AUTOMATION;configured_entity="sensor.kitchen_timers";
  custom_logic_entity_sub::detail.google_timer=true;custom_logic_entity_sub::detail.timer_source="sensor.kitchen_pe_timer_feed";custom_logic_entity_sub::detail.state="active";
