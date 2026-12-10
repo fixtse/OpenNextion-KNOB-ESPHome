@@ -3,6 +3,12 @@
 #include <utility>
 int main() {
   using namespace onx_display_settings;
+  int8_t degrees = 0;
+  assert(parse_fine_angle("-20",degrees) && degrees == -20);
+  assert(parse_fine_angle("0",degrees) && degrees == 0);
+  assert(parse_fine_angle("20",degrees) && degrees == 20);
+  for (const auto *bad : {"","-","-21","21","1.5"," 2","2x","--1"})
+    assert(!parse_fine_angle(bad,degrees) && degrees == 20);
   uint8_t format=255;
   assert(parse_date_format("dd-mm",format)&&format==0);
   assert(format_iso_date("2026-12-31T12:00:00Z")=="31-12");

@@ -4,6 +4,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #ifdef USE_ESP32
 #include "esp_heap_caps.h"
@@ -129,6 +130,88 @@ void ILI9XXXDisplay::enable_lvgl_pipeline(lv_display_t *display) {
   lv_display_set_flush_wait_cb(display, wait_for_flush_);
   lv_display_set_flush_cb(display, flush_pixels_);
   ESP_LOGI(TAG, "Double-buffered LCD transfers enabled (%u bytes per draw buffer)", static_cast<unsigned>(bytes));
+}
+
+// 16.16 fixed-point inverse mapping keeps floating-point work out of flushes.
+static constexpr int32_t ROTATION_SCALE = 1 << 16;
+
+void ILI9XXXDisplay::set_fine_rotation(int degrees, lv_display_t *display) {
+  degrees = std::clamp(degrees, -20, 20);
+  if (degrees == this->fine_rotation_ || this->is_failed() ||
+      this->is_18bitdisplay_ || this->width_ <= 0 || this->height_ <= 0)
+    return;
+
+  this->wait_for_pixel_transfer_();
+  if (degrees == 0) {
+    heap_caps_free(this->rotated_pixels_);
+    this->rotated_pixels_ = nullptr;
+  } else {
+    const auto bytes = static_cast<size_t>(this->width_) * this->height_ * 2;
+    if (this->rotated_pixels_ == nullptr)
+      this->rotated_pixels_ = static_cast<uint8_t *>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (this->rotated_pixels_ == nullptr) {
+      ESP_LOGW(TAG, "Insufficient PSRAM for fine display rotation");
+      return;
+    }
+    const auto radians = degrees * (3.14159265358979323846 / 180.0);
+    this->rotation_cos_ = std::lround(std::cos(radians) * ROTATION_SCALE);
+    this->rotation_sin_ = std::lround(std::sin(radians) * ROTATION_SCALE);
+    std::memset(this->rotated_pixels_, 0, bytes);
+    this->rotation_needs_refresh_ = true;
+  }
+  this->fine_rotation_ = degrees;
+  if (display != nullptr) {
+    if (auto *screen = lv_display_get_screen_active(display))
+      lv_obj_invalidate(screen);
+  }
+}
+
+void ILI9XXXDisplay::rotate_pixels_(int &x, int &y, int &w, int &h, const uint8_t *&pixels,
+                                   int &x_offset, int &y_offset, int &x_pad) {
+  const int width = this->width_, height = this->height_;
+  const int32_t c = this->rotation_cos_, s = this->rotation_sin_;
+  // Destination center maps back to the source center. Include half a pixel for nearest-neighbor sampling.
+  const int32_t bias_x = (ROTATION_SCALE - c) * (width - 1) / 2 - s * (height - 1) / 2 + ROTATION_SCALE / 2;
+  const int32_t bias_y = (ROTATION_SCALE - c) * (height - 1) / 2 + s * (width - 1) / 2 + ROTATION_SCALE / 2;
+  const int stride = x_offset + w + x_pad;
+  const auto *source = pixels + (y_offset * stride + x_offset) * 2;
+  int min_x = width, min_y = height, max_x = -1, max_y = -1;
+  for (int dy = 0; dy < height; ++dy) {
+    int32_t sx_fixed = bias_x + dy * s;
+    int32_t sy_fixed = bias_y + dy * c;
+    int first = width, last = -1;
+    auto *dst = this->rotated_pixels_ + dy * width * 2;
+    for (int dx = 0; dx < width; ++dx, sx_fixed += c, sy_fixed -= s, dst += 2) {
+      const int sx = (sx_fixed >> 16) - x, sy = (sy_fixed >> 16) - y;
+      if (static_cast<unsigned>(sx) >= static_cast<unsigned>(w) ||
+          static_cast<unsigned>(sy) >= static_cast<unsigned>(h))
+        continue;
+      const auto *src = source + (sy * stride + sx) * 2;
+      dst[0] = src[0];
+      dst[1] = src[1];
+      if (first == width)
+        first = dx;
+      last = dx;
+    }
+    if (last >= 0) {
+      min_x = std::min(min_x, first);
+      max_x = std::max(max_x, last);
+      min_y = std::min(min_y, dy);
+      max_y = dy;
+    }
+  }
+  if (this->rotation_needs_refresh_) {
+    min_x = min_y = 0;
+    max_x = width - 1;
+    max_y = height - 1;
+    this->rotation_needs_refresh_ = false;
+  }
+  x = x_offset = min_x;
+  y = y_offset = min_y;
+  w = max_x - min_x + 1;
+  h = max_y - min_y + 1;
+  x_pad = width - x - w;
+  pixels = this->rotated_pixels_;
 }
 
 void ILI9XXXDisplay::flush_pixels_(lv_display_t *display, const lv_area_t *area, uint8_t *pixels) {
@@ -558,6 +641,13 @@ void ILI9XXXDisplay::draw_pixels_at(int x_start, int y_start, int w, int h, cons
                                      x_pad);
     return;
   }
+#if defined(USE_ESP32) && defined(USE_LVGL)
+  if (this->rotated_pixels_ != nullptr) {
+    this->rotate_pixels_(x_start, y_start, w, h, ptr, x_offset, y_offset, x_pad);
+    if (w <= 0 || h <= 0)
+      return;
+  }
+#endif
   this->set_addr_window_(x_start, y_start, x_start + w - 1, y_start + h - 1);
   // x_ and y_offset are offsets into the source buffer, unrelated to our own offsets into the display.
   auto stride = x_offset + w + x_pad;

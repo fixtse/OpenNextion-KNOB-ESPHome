@@ -17,6 +17,7 @@ esphome:
           onx_entity_config::load_icons();
           onx_entity_config::load_display_settings();
           id(lcd_display)->set_hardware_orientation(onx_display_settings::orientation.turns);
+          id(lcd_display)->set_fine_rotation(onx_display_settings::fine_angle.degrees, id(lvgl_ui)->get_disp());
           lv_obj_invalidate(lv_scr_act());
           onx_entity_config::load_sensor_configs();
           onx_entity_config::load_gestures();

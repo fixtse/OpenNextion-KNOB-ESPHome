@@ -38,6 +38,7 @@ inline esphome::ESPPreferenceObject hold_cue_preference;
 inline esphome::ESPPreferenceObject media_clock_preference;
 inline esphome::ESPPreferenceObject display_preference;
 inline esphome::ESPPreferenceObject orientation_preference;
+inline esphome::ESPPreferenceObject fine_angle_preference;
 inline esphome::ESPPreferenceObject idle_preference;
 inline esphome::ESPPreferenceObject media_style_preference;
 inline esphome::ESPPreferenceObject datetime_preference;
@@ -71,6 +72,11 @@ inline void load_display_settings() {
   onx_display_settings::Orientation orientation_saved{};
   if(orientation_preference.load(&orientation_saved) && orientation_saved.magic==0x4F4E584F && orientation_saved.turns<=3)
     onx_display_settings::orientation=orientation_saved;
+  fine_angle_preference=esphome::global_preferences->make_preference<onx_display_settings::FineAngle>(esphome::fnv1_hash("onx.fine_angle.v1"));
+  onx_display_settings::FineAngle angle_saved{};
+  if (fine_angle_preference.load(&angle_saved) && angle_saved.magic == 0x4F4E5841 &&
+      angle_saved.degrees >= -20 && angle_saved.degrees <= 20)
+    onx_display_settings::fine_angle = angle_saved;
   behavior_preference=esphome::global_preferences->make_preference<onx_display_settings::BehaviorSettings>(esphome::fnv1_hash("onx.display_behavior.v1"));
   onx_display_settings::BehaviorSettings notification_saved{};
   if(behavior_preference.load(&notification_saved) && notification_saved.magic==0x4F4E584E && notification_saved.cover_timers<=1 && notification_saved.clock_seconds<=1)
@@ -85,7 +91,7 @@ inline void load_display_settings() {
     onx_display_settings::media_clock=clock_saved;
   display_settings_loaded = true;
 }
-inline bool save_display_settings(const std::string &color, const std::string &scope, const std::string &date_format, const std::string &hour_format, bool show_ampm,const std::string &idle_view="",const std::string &media_view="",const std::string &orientation="",const std::string &notifications_cover_timers="",const std::string &clock_seconds_ring="") {
+inline bool save_display_settings(const std::string &color, const std::string &scope, const std::string &date_format, const std::string &hour_format, bool show_ampm,const std::string &idle_view="",const std::string &media_view="",const std::string &orientation="",const std::string &notifications_cover_timers="",const std::string &clock_seconds_ring="", const std::string &fine_angle="") {
   load_display_settings();
   auto notification_next=onx_display_settings::behavior;
   if(!notifications_cover_timers.empty()) {
@@ -96,6 +102,9 @@ inline bool save_display_settings(const std::string &color, const std::string &s
     if(clock_seconds_ring!="0" && clock_seconds_ring!="1")return false;
     notification_next.clock_seconds=clock_seconds_ring=="1";
   }
+  auto angle_next = onx_display_settings::fine_angle;
+  if (!fine_angle.empty() && !onx_display_settings::parse_fine_angle(fine_angle, angle_next.degrees))
+    return false;
   auto orientation_next=onx_display_settings::orientation;
   if(!orientation.empty() && !onx_display_settings::parse_orientation(orientation,orientation_next.turns))return false;
   auto media_next=onx_display_settings::media_style;
@@ -116,8 +125,9 @@ inline bool save_display_settings(const std::string &color, const std::string &s
       !onx_display_settings::parse_hour_format(hour_format, date_next.hour_format)) return false;
   date_next.show_ampm = show_ampm ? 1 : 0;
   if (next.media_color == onx_display_settings::current.media_color && next.standby_scope == onx_display_settings::current.standby_scope &&
-      date_next.date_format == onx_display_settings::datetime.date_format && date_next.hour_format == onx_display_settings::datetime.hour_format && date_next.show_ampm == onx_display_settings::datetime.show_ampm && idle_next.media==onx_display_settings::idle.media && media_next.material==onx_display_settings::media_style.material && orientation_next.turns==onx_display_settings::orientation.turns && notification_next.cover_timers==onx_display_settings::behavior.cover_timers && notification_next.clock_seconds==onx_display_settings::behavior.clock_seconds) return true;
-  if (!behavior_preference.save(&notification_next) || !orientation_preference.save(&orientation_next) || !media_style_preference.save(&media_next) || !idle_preference.save(&idle_next) || !datetime_preference.save(&date_next) || !display_preference.save(&next) || !esphome::global_preferences->sync()) return false;
+      date_next.date_format == onx_display_settings::datetime.date_format && date_next.hour_format == onx_display_settings::datetime.hour_format && date_next.show_ampm == onx_display_settings::datetime.show_ampm && idle_next.media==onx_display_settings::idle.media && media_next.material==onx_display_settings::media_style.material && orientation_next.turns==onx_display_settings::orientation.turns && angle_next.degrees==onx_display_settings::fine_angle.degrees && notification_next.cover_timers==onx_display_settings::behavior.cover_timers && notification_next.clock_seconds==onx_display_settings::behavior.clock_seconds) return true;
+  if (!behavior_preference.save(&notification_next) || !orientation_preference.save(&orientation_next) || (angle_next.degrees != onx_display_settings::fine_angle.degrees && !fine_angle_preference.save(&angle_next)) || !media_style_preference.save(&media_next) || !idle_preference.save(&idle_next) || !datetime_preference.save(&date_next) || !display_preference.save(&next) || !esphome::global_preferences->sync()) return false;
+  onx_display_settings::fine_angle = angle_next;
   onx_display_settings::behavior=notification_next;
   onx_display_settings::current = next; onx_display_settings::datetime = date_next; onx_display_settings::idle=idle_next; onx_display_settings::media_style=media_next; onx_display_settings::orientation=orientation_next; return true;
 }

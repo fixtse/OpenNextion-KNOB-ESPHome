@@ -115,6 +115,7 @@ class ILI9XXXDisplay : public display::DisplayBuffer,
 #endif
 #if defined(USE_ESP32) && defined(USE_LVGL)
   void enable_lvgl_pipeline(lv_display_t *display);
+  void set_fine_rotation(int degrees, lv_display_t *display);
 #endif
 
   display::DisplayType get_display_type() override { return display::DisplayType::DISPLAY_TYPE_COLOR; }
@@ -157,6 +158,12 @@ class ILI9XXXDisplay : public display::DisplayBuffer,
   TaskHandle_t pixel_worker_handle_{nullptr};
   lv_area_t transfer_area_{};
   const uint8_t *transfer_pixels_{nullptr};
+  void rotate_pixels_(int &x, int &y, int &w, int &h, const uint8_t *&pixels,
+                      int &x_offset, int &y_offset, int &x_pad);
+  uint8_t *rotated_pixels_{nullptr};
+  int fine_rotation_{0};
+  int32_t rotation_cos_{0}, rotation_sin_{0};
+  bool rotation_needs_refresh_{false};
 #endif
 
   virtual void set_madctl();

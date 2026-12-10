@@ -10,6 +10,27 @@ struct Settings {
 inline Settings current;
 struct Orientation {uint32_t magic{0x4F4E584F};uint8_t turns{0};};
 inline Orientation orientation;
+struct FineAngle {
+  uint32_t magic{0x4F4E5841};
+  int8_t degrees{0};
+};
+inline FineAngle fine_angle;
+inline bool parse_fine_angle(const std::string &text, int8_t &degrees) {
+  const bool negative = !text.empty() && text[0] == '-';
+  const size_t start = negative ? 1 : 0;
+  if (text.size() <= start || text.size() > start + 2)
+    return false;
+  int value = 0;
+  for (size_t i = start; i < text.size(); ++i) {
+    if (text[i] < '0' || text[i] > '9')
+      return false;
+    value = value * 10 + text[i] - '0';
+  }
+  if (value > 20)
+    return false;
+  degrees = static_cast<int8_t>(negative ? -value : value);
+  return true;
+}
 inline bool parse_orientation(const std::string &text,uint8_t &turns) {
   if(text=="0")turns=0;else if(text=="90")turns=1;else if(text=="180")turns=2;else if(text=="270")turns=3;else return false;
   return true;

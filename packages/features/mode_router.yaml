@@ -220,6 +220,7 @@ onx_config_web:
       return std::string("{\"ok\":true}");
     }
     if (query.op == "settings_state") {
+      onx_entity_config::load_display_settings();
       return onx_entity_config::build_json([&](JsonObject root) {
         root["brightness"] = std::to_string(std::clamp(id(normal_brightness_value), 10, 100));
         root["standby"] = std::to_string(id(app_storage)->get_standby_timeout_ms() / 1000U);
@@ -228,9 +229,9 @@ onx_config_web:
         root["hour_format"] = onx_display_settings::datetime.hour_format == 1 ? "12" : "24";
         root["media_color"] = onx_display_settings::color_text(onx_display_settings::current.media_color);
         root["orientation"] = std::to_string(onx_display_settings::orientation.turns*90);
+        root["fine_angle"] = std::to_string(onx_display_settings::fine_angle.degrees);
         root["media_view"] = onx_display_settings::media_style.material?"material":"classic";
         root["clock_seconds_ring"] = onx_display_settings::behavior.clock_seconds?"1":"0";
-        onx_entity_config::load_display_settings();
         root["hold_cue"] = onx_display_settings::hold_cue.show?"1":"0";
         root["media_clock"] = onx_display_settings::media_clock.show?"1":"0";
         onx_clock_sensors::load();
@@ -254,7 +255,9 @@ onx_config_web:
       uint32_t media_color; uint8_t standby_scope, date_format, hour_format, orientation;
       const auto date_text = query.date_format.empty() ? onx_display_settings::date_format_text(onx_display_settings::datetime.date_format) : query.date_format;
       const auto hour_text = query.hour_format.empty() ? (onx_display_settings::datetime.hour_format == 1 ? "12" : "24") : query.hour_format;
-      if ((!query.orientation.empty() && !onx_display_settings::parse_orientation(query.orientation,orientation)) ||
+      int8_t fine_angle;
+      if ((!query.fine_angle.empty() && !onx_display_settings::parse_fine_angle(query.fine_angle,fine_angle)) ||
+          (!query.orientation.empty() && !onx_display_settings::parse_orientation(query.orientation,orientation)) ||
           (!query.clock_seconds_ring.empty() && query.clock_seconds_ring!="0" && query.clock_seconds_ring!="1") ||
           (!query.hold_cue.empty() && query.hold_cue!="0" && query.hold_cue!="1") ||
           (!query.media_clock.empty() && query.media_clock!="0" && query.media_clock!="1") ||
@@ -285,7 +288,7 @@ onx_config_web:
       if (!id(app_storage)->set_standby_timeout_ms(standby * 1000U) ||
           !id(app_storage)->set_sleep_mode_config(enabled, start_minutes, end_minutes, sleep_timeout * 1000U))
         return onx_entity_config::error("Could not persist display settings; retry");
-      if (!onx_entity_config::save_display_settings(query.media_color, query.standby_scope, date_text, hour_text, query.show_ampm.empty() ? onx_display_settings::datetime.show_ampm!=0 : query.show_ampm=="1",query.idle_view,query.media_view,query.orientation,query.notifications_cover_timers,query.clock_seconds_ring))
+      if (!onx_entity_config::save_display_settings(query.media_color, query.standby_scope, date_text, hour_text, query.show_ampm.empty() ? onx_display_settings::datetime.show_ampm!=0 : query.show_ampm=="1",query.idle_view,query.media_view,query.orientation,query.notifications_cover_timers,query.clock_seconds_ring,query.fine_angle))
         return onx_entity_config::error("Could not persist appearance settings; retry");
       if (!onx_clock_sensors::save(id(api_server), query.clock_temperature, query.clock_humidity))
         return onx_entity_config::error("Could not save the clock sensors; retry");
@@ -297,6 +300,7 @@ onx_config_web:
         return onx_entity_config::error("Could not persist appearance settings; retry");
       id(refresh_normal_media_clock).execute();
       id(lcd_display)->set_hardware_orientation(onx_display_settings::orientation.turns);
+      id(lcd_display)->set_fine_rotation(onx_display_settings::fine_angle.degrees, id(lvgl_ui)->get_disp());
       lv_obj_invalidate(lv_scr_act());
       auto standby_call = id(standby_timeout_seconds).make_call();
       standby_call.set_value(standby); standby_call.perform();
