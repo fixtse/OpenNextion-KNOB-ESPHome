@@ -146,7 +146,10 @@ void ILI9XXXDisplay::set_fine_rotation(int degrees, lv_display_t *display) {
     heap_caps_free(this->rotated_pixels_);
     this->rotated_pixels_ = nullptr;
   } else {
-    const auto bytes = static_cast<size_t>(this->width_) * this->height_ * 2;
+    // Retain the source across LVGL flushes so interpolation can sample across
+    // adjacent dirty rectangles. The source has a one-pixel black border.
+    const auto bytes = 2 * (static_cast<size_t>(this->width_) * this->height_ +
+                             static_cast<size_t>(this->width_ + 2) * (this->height_ + 2));
     if (this->rotated_pixels_ == nullptr)
       this->rotated_pixels_ = static_cast<uint8_t *>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (this->rotated_pixels_ == nullptr) {
@@ -166,15 +169,39 @@ void ILI9XXXDisplay::set_fine_rotation(int degrees, lv_display_t *display) {
   }
 }
 
+static inline uint16_t read_rgb565_be(const uint8_t *pixel) {
+  return (static_cast<uint16_t>(pixel[0]) << 8) | pixel[1];
+}
+
+static inline uint16_t interpolate_rgb565(const uint8_t *top, const uint8_t *bottom, unsigned fx, unsigned fy) {
+  const unsigned a = read_rgb565_be(top), b = read_rgb565_be(top + 2);
+  const unsigned c = read_rgb565_be(bottom), d = read_rgb565_be(bottom + 2);
+  const unsigned wa = (16 - fx) * (16 - fy), wb = fx * (16 - fy);
+  const unsigned wc = (16 - fx) * fy, wd = fx * fy;
+  const auto channel = [&](unsigned shift, unsigned mask) {
+    return ((((a >> shift) & mask) * wa + ((b >> shift) & mask) * wb +
+             ((c >> shift) & mask) * wc + ((d >> shift) & mask) * wd + 128) >> 8) << shift;
+  };
+  return channel(11, 31) | channel(5, 63) | channel(0, 31);
+}
+
 void ILI9XXXDisplay::rotate_pixels_(int &x, int &y, int &w, int &h, const uint8_t *&pixels,
                                    int &x_offset, int &y_offset, int &x_pad) {
   const int width = this->width_, height = this->height_;
   const int32_t c = this->rotation_cos_, s = this->rotation_sin_;
-  // Destination center maps back to the source center. Include half a pixel for nearest-neighbor sampling.
-  const int32_t bias_x = (ROTATION_SCALE - c) * (width - 1) / 2 - s * (height - 1) / 2 + ROTATION_SCALE / 2;
-  const int32_t bias_y = (ROTATION_SCALE - c) * (height - 1) / 2 + s * (width - 1) / 2 + ROTATION_SCALE / 2;
+  // Destination center maps back to the source center.
+  const int32_t bias_x = (ROTATION_SCALE - c) * (width - 1) / 2 - s * (height - 1) / 2;
+  const int32_t bias_y = (ROTATION_SCALE - c) * (height - 1) / 2 + s * (width - 1) / 2;
   const int stride = x_offset + w + x_pad;
   const auto *source = pixels + (y_offset * stride + x_offset) * 2;
+  const int source_stride = (width + 2) * 2;
+  auto *source_frame = this->rotated_pixels_ + width * height * 2;
+  for (int row = 0; row < h; ++row) {
+    std::memcpy(source_frame + (y + row + 1) * source_stride + (x + 1) * 2,
+                source + row * stride * 2, w * 2);
+  }
+  // An output sample can depend on a changed pixel anywhere in its 2x2 neighborhood.
+  const int dirty_left = x - 1, dirty_top = y - 1;
   int min_x = width, min_y = height, max_x = -1, max_y = -1;
   for (int dy = 0; dy < height; ++dy) {
     int32_t sx_fixed = bias_x + dy * s;
@@ -182,13 +209,15 @@ void ILI9XXXDisplay::rotate_pixels_(int &x, int &y, int &w, int &h, const uint8_
     int first = width, last = -1;
     auto *dst = this->rotated_pixels_ + dy * width * 2;
     for (int dx = 0; dx < width; ++dx, sx_fixed += c, sy_fixed -= s, dst += 2) {
-      const int sx = (sx_fixed >> 16) - x, sy = (sy_fixed >> 16) - y;
-      if (static_cast<unsigned>(sx) >= static_cast<unsigned>(w) ||
-          static_cast<unsigned>(sy) >= static_cast<unsigned>(h))
+      const int sx = sx_fixed >> 16, sy = sy_fixed >> 16;
+      if (static_cast<unsigned>(sx - dirty_left) > static_cast<unsigned>(w) ||
+          static_cast<unsigned>(sy - dirty_top) > static_cast<unsigned>(h))
         continue;
-      const auto *src = source + (sy * stride + sx) * 2;
-      dst[0] = src[0];
-      dst[1] = src[1];
+      const auto *top = source_frame + (sy + 1) * source_stride + (sx + 1) * 2;
+      const auto color = interpolate_rgb565(top, top + source_stride,
+                                            (sx_fixed >> 12) & 15, (sy_fixed >> 12) & 15);
+      dst[0] = color >> 8;
+      dst[1] = color;
       if (first == width)
         first = dx;
       last = dx;
