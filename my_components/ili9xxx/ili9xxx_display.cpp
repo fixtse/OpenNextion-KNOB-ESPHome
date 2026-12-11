@@ -39,6 +39,11 @@ bool ILI9XXXDisplay::setup_queued_spi_() {
   bus.miso_io_num = bus.quadwp_io_num = bus.quadhd_io_num = -1;
   bus.data4_io_num = bus.data5_io_num = bus.data6_io_num = bus.data7_io_num = -1;
   bus.max_transfer_sz = QUEUED_DMA_BLOCK_SIZE;
+  // Keep the ISR on the setup/main-loop core. ESP-IDF 5.5's bus-lock
+  // completion path can dereference acquiring_dev after another core clears
+  // it in release_bus (espressif/esp-idf#18527).
+  this->queued_core_ = xPortGetCoreID();
+  bus.isr_cpu_id = this->queued_core_ == 0 ? ESP_INTR_CPU_AFFINITY_0 : ESP_INTR_CPU_AFFINITY_1;
   auto error = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
   if (error != ESP_OK) {
     ESP_LOGE(TAG, "LCD SPI bus initialization failed: %s", esp_err_to_name(error));
@@ -114,9 +119,15 @@ void ILI9XXXDisplay::enable_lvgl_pipeline(lv_display_t *display) {
   auto *second = heap_caps_aligned_alloc(LV_DRAW_BUF_ALIGN, first->data_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (second != nullptr)
     this->transfer_done_ = xEventGroupCreate();
+  BaseType_t worker_core = portNUM_PROCESSORS > 1 ? 1 - xPortGetCoreID() : tskNO_AFFINITY;
+#ifdef USE_ILI9XXX_QUEUED_SPI
+  // Both the pixel worker and main-loop panel commands must share the SPI
+  // interrupt's core so release_bus cannot race its completion handler.
+  if (this->queued_io_ != nullptr) worker_core = this->queued_core_;
+#endif
   if (this->transfer_done_ == nullptr ||
       xTaskCreatePinnedToCore(pixel_worker_, "onx_lcd", 3072, this, 2, &this->pixel_worker_handle_,
-                              portNUM_PROCESSORS > 1 ? 1 - xPortGetCoreID() : tskNO_AFFINITY) != pdPASS) {
+                              worker_core) != pdPASS) {
     if (this->transfer_done_ != nullptr) vEventGroupDelete(this->transfer_done_);
     this->transfer_done_ = nullptr;
     heap_caps_free(second);
@@ -136,7 +147,7 @@ void ILI9XXXDisplay::enable_lvgl_pipeline(lv_display_t *display) {
 static constexpr int32_t ROTATION_SCALE = 1 << 16;
 
 void ILI9XXXDisplay::set_fine_rotation(int degrees, lv_display_t *display) {
-  degrees = std::clamp(degrees, -20, 20);
+  degrees = std::clamp(degrees, -25, 25);
   if (degrees == this->fine_rotation_ || this->is_failed() ||
       this->is_18bitdisplay_ || this->width_ <= 0 || this->height_ <= 0)
     return;

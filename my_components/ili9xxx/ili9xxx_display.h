@@ -146,6 +146,7 @@ class ILI9XXXDisplay : public display::DisplayBuffer,
   int queued_clk_{-1}, queued_mosi_{-1}, queued_cs_{-1}, queued_dc_{-1};
   esp_lcd_panel_io_handle_t queued_io_{nullptr};
   SemaphoreHandle_t queued_done_{nullptr};
+  int queued_core_{0};
   std::recursive_mutex panel_mutex_;
   bool queued_ram_write_{false};
   bool queued_write_failed_{false};

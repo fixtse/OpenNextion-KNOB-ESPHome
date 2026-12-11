@@ -75,7 +75,7 @@ inline void load_display_settings() {
   fine_angle_preference=esphome::global_preferences->make_preference<onx_display_settings::FineAngle>(esphome::fnv1_hash("onx.fine_angle.v1"));
   onx_display_settings::FineAngle angle_saved{};
   if (fine_angle_preference.load(&angle_saved) && angle_saved.magic == 0x4F4E5841 &&
-      angle_saved.degrees >= -20 && angle_saved.degrees <= 20)
+      angle_saved.degrees >= -25 && angle_saved.degrees <= 25)
     onx_display_settings::fine_angle = angle_saved;
   behavior_preference=esphome::global_preferences->make_preference<onx_display_settings::BehaviorSettings>(esphome::fnv1_hash("onx.display_behavior.v1"));
   onx_display_settings::BehaviorSettings notification_saved{};

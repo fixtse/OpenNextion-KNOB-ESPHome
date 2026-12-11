@@ -26,7 +26,7 @@ inline bool parse_fine_angle(const std::string &text, int8_t &degrees) {
       return false;
     value = value * 10 + text[i] - '0';
   }
-  if (value > 20)
+  if (value > 25)
     return false;
   degrees = static_cast<int8_t>(negative ? -value : value);
   return true;

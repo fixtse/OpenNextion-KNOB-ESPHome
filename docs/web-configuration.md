@@ -322,7 +322,9 @@ setting applies immediately to every device screen, persists after reboot, and
 is included in configuration backups. Knob direction is unchanged.
 
 This writes the GC9A01-compatible panel's MADCTL address-order register without
-software framebuffer rotation. Arbitrary angles such as 45° are not offered.
+software framebuffer rotation. Fine rotation adds a software correction from
+−25° to +25° in one-degree steps.
+Positive angles turn the content clockwise; zero disables the correction.
 The webpage preview remains upright as a content preview, independent of mounting.
 
 References: [ONX2424G013 specifications](https://open-nextion-app-store.nextion.tech/devices/onx2424g013/)
